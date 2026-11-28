@@ -1,0 +1,20 @@
+{
+ "batches": "b01,b02,b03,b04,b05,b06,b07,b08,b09,b10,b11",
+ "data_dir": "/work/rogii/data",
+ "cache_dir": "/work/icrops",
+ "out_dir": "/work/models/inst_v2",
+ "init": "/work/models/v2_bs256_e6/unet.pt",
+ "crops": "32",
+ "positive": "28",
+ "epochs": "14",
+ "batch_size": "256",
+ "lr": "0.004",
+ "w_emb": "1.0",
+ "w_dir": "1.0",
+ "max_steps": "0",
+ "workers": "28",
+ "seed": "0",
+ "cut_only": "False",
+ "gpus": 2,
+ "outputs": 11
+}
