@@ -50,7 +50,12 @@ def _params():
 def _skeleton_graph(mask):
     skeleton = skeletonize(mask)
     ys, xs = np.nonzero(skeleton)
-    H, W = mask.shape
+    return _graph_from_ys_xs(ys, xs, mask.shape)
+
+
+def _graph_from_ys_xs(ys, xs, shape):
+    """Adjacency graph of the skeleton pixels (ys, xs), sorted row-major as np.nonzero returns them."""
+    H, W = shape
     key = ys.astype(np.int64) * W + xs
     n = len(key)
     a_list, b_list = [], []
@@ -65,6 +70,67 @@ def _skeleton_graph(mask):
     a = np.concatenate(a_list) if a_list else np.zeros(0, np.int64)
     b = np.concatenate(b_list) if b_list else np.zeros(0, np.int64)
     return ys, xs, a, b
+
+
+_CACHE = {}
+
+
+def skeleton_graph_cached(mask):
+    """_skeleton_graph(mask), computed once for the same mask object (one-entry memo).
+
+    Linkers called one after another on the SAME mask in one process (run_inst.py --linkers) share it. The entry
+    keeps a reference to the mask, so its id cannot be recycled while it is cached. The returned arrays are marked
+    read-only: callers must not modify them (copy first). Call clear_skeleton_cache() when done with a mask.
+    """
+    entry = _CACHE.get("entry")
+    if entry is not None and entry["mask"] is mask and entry["shape"] == mask.shape:
+        return entry["graph"]
+    graph = _skeleton_graph(mask)
+    for arr in graph:
+        arr.setflags(write=False)
+    _CACHE["entry"] = {"mask": mask, "shape": mask.shape, "graph": graph, "chains": None}
+    return graph
+
+
+def prime_skeleton(mask, skeleton):
+    """Cache the graph of mask from an already computed skeleton, so skeleton_graph_cached(mask) does not call
+    skeletonize again. skeleton is the bool image skeletonize(mask) or its flat pixel indices in row-major order
+    (np.flatnonzero of that image); both give the same graph. The entry is stored exactly as skeleton_graph_cached
+    would store it (same identity memo), and the returned arrays are read-only; clear_skeleton_cache() releases it.
+    """
+    if skeleton.dtype == np.bool_:
+        if skeleton.shape != mask.shape:
+            raise ValueError(f"skeleton shape {skeleton.shape} does not match mask shape {mask.shape}")
+        ys, xs = np.nonzero(skeleton)
+    else:
+        indices = np.asarray(skeleton)
+        if indices.ndim != 1:
+            raise ValueError("skeleton indices must be flat")
+        H, W = mask.shape
+        ys, xs = indices // W, indices % W
+    graph = _graph_from_ys_xs(ys, xs, mask.shape)
+    for arr in graph:
+        arr.setflags(write=False)
+    _CACHE["entry"] = {"mask": mask, "shape": mask.shape, "graph": graph, "chains": None}
+    return graph
+
+
+def ordered_chains_cached(n, a, b, deg):
+    """_ordered_chains(n, a, b, deg); reused when a is the edge array of the cached graph (deg is then identical,
+    it is computed from a and b). The chains are read-only arrays in a list that callers must not modify."""
+    entry = _CACHE.get("entry")
+    if entry is None or entry["graph"][2] is not a or entry["graph"][3] is not b:
+        return _ordered_chains(n, a, b, deg)
+    if entry["chains"] is None:
+        chains = _ordered_chains(n, a, b, deg)
+        for c in chains:
+            c.setflags(write=False)
+        entry["chains"] = chains
+    return entry["chains"]
+
+
+def clear_skeleton_cache():
+    _CACHE.clear()
 
 
 def _ordered_chains(n, a, b, deg):

@@ -18,7 +18,8 @@ import os
 import numpy as np
 from skimage.measure import approximate_polygon
 
-from chain_linker import _ordered_chains, _skeleton_graph
+from chain_linker import ordered_chains_cached as _ordered_chains
+from chain_linker import skeleton_graph_cached as _skeleton_graph
 
 DEFAULTS = {
     "min_chain": 2,
@@ -39,11 +40,15 @@ DEFAULTS = {
 }
 
 
-def _params():
-    params = dict(DEFAULTS)
-    if os.environ.get("ROGII_LINK_PARAMS"):
-        params.update(json.loads(os.environ["ROGII_LINK_PARAMS"]))
-    return params
+def _env_params():
+    return json.loads(os.environ.get("ROGII_LINK_PARAMS") or "{}")
+
+
+def _params(params=None):
+    """DEFAULTS updated by params (a dict) or, when params is None, by ROGII_LINK_PARAMS."""
+    out = dict(DEFAULTS)
+    out.update(_env_params() if params is None else params)
+    return out
 
 
 GROUP_DEFAULTS = {
@@ -59,11 +64,12 @@ GROUP_DEFAULTS = {
 }
 
 
-def curves_from_mask(mask, image, features):
-    mode = json.loads(os.environ.get("ROGII_LINK_PARAMS") or "{}").get("mode", "group")
+def curves_from_mask(mask, image, features, params=None):
+    """params (a dict) replaces ROGII_LINK_PARAMS; None reads the environment variable as before."""
+    mode = (_env_params() if params is None else params).get("mode", "group")
     if mode == "group":
-        return group_curves(mask, image, features)
-    return chain_curves(mask, image, features)
+        return group_curves(mask, image, features, params)
+    return chain_curves(mask, image, features, params)
 
 
 def _features_at(ys, xs, W, features):
@@ -76,14 +82,14 @@ def _features_at(ys, xs, W, features):
     return emb
 
 
-def group_curves(mask, image, features):
+def group_curves(mask, image, features, params=None):
     """Chains that touch at a junction and carry similar tags form one curve; groups are then linked across gaps
     with the organizer's rule (similar x and colour further down) plus a tag check."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
     p = dict(GROUP_DEFAULTS)
-    p.update({k: v for k, v in json.loads(os.environ.get("ROGII_LINK_PARAMS") or "{}").items() if k != "mode"})
+    p.update({k: v for k, v in (_env_params() if params is None else params).items() if k != "mode"})
     H, W = mask.shape
     ys, xs, a, b = _skeleton_graph(mask)
     n = len(ys)
@@ -236,8 +242,8 @@ def group_curves(mask, image, features):
     return [c for _, c in curves[:p["max_curves"]]]
 
 
-def chain_curves(mask, image, features):
-    p = _params()
+def chain_curves(mask, image, features, params=None):
+    p = _params(params)
     H, W = mask.shape
     ys, xs, a, b = _skeleton_graph(mask)
     n = len(ys)
